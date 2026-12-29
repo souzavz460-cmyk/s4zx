@@ -34,7 +34,7 @@ local CFG = {
     part       = "Cabeça",
     priority   = "Mira",
     fov        = 200,
-    smooth     = 2,
+    syncBody   = true,
     predict    = 0,
     maxDist    = 1000,
     sticky     = true,
@@ -49,6 +49,47 @@ local STEP_NAME = "AimbotRayfieldStep"
 local alive = true
 local target = nil
 local connections = {}
+local lockedHumanoid = nil
+local originalAutoRotate = nil
+
+local function restoreBodyRotation()
+    if lockedHumanoid and lockedHumanoid.Parent and originalAutoRotate ~= nil then
+        pcall(function() lockedHumanoid.AutoRotate = originalAutoRotate end)
+    end
+    lockedHumanoid = nil
+    originalAutoRotate = nil
+end
+
+local function syncBodyRotation(targetPosition)
+    if not CFG.syncBody then
+        restoreBodyRotation()
+        return
+    end
+
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not humanoid or not root or not root:IsA("BasePart") then
+        restoreBodyRotation()
+        return
+    end
+
+    if lockedHumanoid ~= humanoid then
+        restoreBodyRotation()
+        lockedHumanoid = humanoid
+        originalAutoRotate = humanoid.AutoRotate
+    end
+
+    humanoid.AutoRotate = false
+    local direction = Vector3.new(
+        targetPosition.X - root.Position.X,
+        0,
+        targetPosition.Z - root.Position.Z
+    )
+    if direction.Magnitude > 0.001 then
+        root.CFrame = CFrame.lookAt(root.Position, root.Position + direction)
+    end
+end
 
 -- ============================================================
 -- Círculo de FOV
@@ -173,27 +214,33 @@ local function step(dt)
 
     if not isActive() then
         target = nil
+        restoreBodyRotation()
         return
     end
 
     local part
     target, part = pickTarget(cam, center)
-    if not target or not part then return end
+    if not target or not part then
+        restoreBodyRotation()
+        return
+    end
 
     local pos = part.Position + part.AssemblyLinearVelocity * CFG.predict
     local origin = cam.CFrame.Position
-    if (pos - origin).Magnitude < 0.1 then return end
-
-    local alpha = 1
-    if CFG.smooth > 0 then
-        alpha = 1 - math.exp(-dt * 60 / (1 + CFG.smooth))
+    if (pos - origin).Magnitude < 0.1 then
+        restoreBodyRotation()
+        return
     end
-    cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(origin, pos), alpha)
+
+    -- Alinhamento direto, sem interpolação: a câmera aponta exatamente para o alvo.
+    cam.CFrame = CFrame.lookAt(origin, pos)
+    syncBodyRotation(pos)
 end
 
 local function unload()
     if not alive then return end
     alive = false
+    restoreBodyRotation()
     pcall(function() RunService:UnbindFromRenderStep(STEP_NAME) end)
     for _, c in ipairs(connections) do c:Disconnect() end
     gui:Destroy()
@@ -247,15 +294,18 @@ local enabledToggle = Main:CreateToggle({
     Name = "Ativar Aimbot", CurrentValue = CFG.enabled, Flag = "enabled",
     Callback = function(v)
         CFG.enabled = v
-        if not v then target = nil end
+        if not v then
+            target = nil
+            restoreBodyRotation()
+        end
     end,
 })
 Main:CreateSection("Mira")
 dropdown(Main, "Parte do corpo", "part", { "Cabeça", "Peito", "Centro" })
 dropdown(Main, "Prioridade", "priority", { "Mira", "Distância", "Menor vida" })
-slider(Main, "Suavidade (0 = instantâneo)", "smooth", 0, 30, 1, "")
 slider(Main, "Predição", "predict", 0, 0.5, 0.01, "s")
 toggle(Main, "Manter o mesmo alvo", "sticky")
+toggle(Main, "Sincronizar corpo com a câmera", "syncBody")
 
 local Filters = Window:CreateTab("Filtros")
 toggle(Filters, "Ignorar aliados", "teamCheck")
@@ -274,8 +324,8 @@ Visual:CreateColorPicker({
 local System = Window:CreateTab("Sistema")
 System:CreateButton({ Name = "Descarregar script", Callback = unload })
 
--- roda depois da câmera padrão do Roblox
-RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Camera.Value + 1, step)
+-- Executa no último estágio do frame para evitar que a câmera padrão sobrescreva a mira.
+RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value, step)
 
 Rayfield:LoadConfiguration()
 
