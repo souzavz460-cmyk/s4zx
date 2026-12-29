@@ -1,6 +1,7 @@
 --[[
     AIMBOT + RAYFIELD (Luau, executor) - PC e celular
-    Tecla K abre/fecha a interface no PC.
+    PC: tecla K abre/fecha a interface, botão direito ativa.
+    Celular: segure o botão "AIM" na tela (modo "Botão na tela").
 ]]
 
 local genv = (type(getgenv) == "function" and getgenv()) or _G
@@ -22,16 +23,21 @@ if not okLib or not Rayfield then
 end
 
 -- ============================================================
+-- Detecção de dispositivo
+-- ============================================================
+local isTouch  = UserInputService.TouchEnabled
+local hasMouse = UserInputService.MouseEnabled
+
+-- ============================================================
 -- Configuração
 -- ============================================================
-local soToque = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 local CFG = {
     enabled    = false,
-    activation = soToque and "Sempre" or "Botão direito",
+    activation = isTouch and "Botão na tela" or "Botão direito",
     part       = "Cabeça",
     priority   = "Mira",
-    fov        = 150,
-    smooth     = 5,
+    fov        = isTouch and 200 or 150,
+    smooth     = isTouch and 2 or 5,
     predict    = 0,
     maxDist    = 1000,
     sticky     = true,
@@ -46,6 +52,7 @@ local STEP_NAME = "AimbotRayfieldStep"
 local alive = true
 local target = nil
 local rightHeld = false
+local touchHeld = false
 local connections = {}
 
 -- ============================================================
@@ -73,6 +80,54 @@ stroke.Color = CFG.fovColor
 stroke.Parent = circle
 
 -- ============================================================
+-- Botão AIM (celular)
+-- ============================================================
+local aimBtn = nil
+if isTouch then
+    aimBtn = Instance.new("TextButton")
+    aimBtn.Name = "AimbotButton"
+    aimBtn.Size = UDim2.fromOffset(90, 90)
+    aimBtn.Position = UDim2.new(1, -110, 0.5, -45) -- lado direito, meio da tela
+    aimBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+    aimBtn.BackgroundTransparency = 0.2
+    aimBtn.Text = "AIM"
+    aimBtn.TextColor3 = Color3.new(1, 1, 1)
+    aimBtn.TextScaled = true
+    aimBtn.Font = Enum.Font.GothamBold
+    aimBtn.Parent = gui
+
+    local btnCorner = Instance.new("UICorner")
+    btnCorner.CornerRadius = UDim.new(1, 0)
+    btnCorner.Parent = aimBtn
+
+    local btnStroke = Instance.new("UIStroke")
+    btnStroke.Thickness = 2
+    btnStroke.Color = Color3.new(1, 1, 1)
+    btnStroke.Transparency = 0.5
+    btnStroke.Parent = aimBtn
+
+    aimBtn.MouseButton1Down:Connect(function()
+        touchHeld = true
+        updateButtonVisual()
+    end)
+    aimBtn.MouseButton1Up:Connect(function()
+        touchHeld = false
+        updateButtonVisual()
+    end)
+end
+
+function updateButtonVisual()
+    if not aimBtn then return end
+    if not CFG.enabled then
+        aimBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+    elseif touchHeld then
+        aimBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+    else
+        aimBtn.BackgroundColor3 = Color3.fromRGB(255, 70, 70)
+    end
+end
+
+-- ============================================================
 -- Seleção de alvo
 -- ============================================================
 local PARTS = {
@@ -85,134 +140,84 @@ local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.IgnoreWater = true
 
-CFG.activation = "Sempre"
-CFG.method = "Câmera"
-CFG.body = true
-CFG.smooth = 2
-CFG.fov = 250
-
-local status = Instance.new("TextLabel")
-status.AnchorPoint = Vector2.new(0.5, 0)
-status.Position = UDim2.new(0.5, 0, 0, 40)
-status.Size = UDim2.fromOffset(460, 20)
-status.BackgroundTransparency = 1
-status.TextColor3 = Color3.new(1, 1, 1)
-status.TextStrokeTransparency = 0.3
-status.TextSize = 14
-status.Text = ""
-status.Parent = gui
-
-local canMoveMouse = type(mousemoverel) == "function"
-local function useMouse()
-    return CFG.method == "Mouse" and canMoveMouse and UserInputService.MouseEnabled
-end
-
 local function screenCenter(cam)
-    if useMouse() then return UserInputService:GetMouseLocation() end
+    if not isTouch then
+        return UserInputService:GetMouseLocation()
+    end
     return cam.ViewportSize * 0.5
 end
 
 local function aimPart(char)
     for _, name in ipairs(PARTS[CFG.part] or PARTS["Cabeça"]) do
-        local part = char:FindFirstChild(name, true)
+        local part = char:FindFirstChild(name)
         if part and part:IsA("BasePart") then return part end
     end
-    return char.PrimaryPart or char:FindFirstChildWhichIsA("BasePart", true)
+    return nil
 end
 
--- atravessa peças invisíveis ou sem colisão
 local function isVisible(cam, char, part)
     local ignore = { cam }
     if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
+    rayParams.FilterDescendantsInstances = ignore
     local origin = cam.CFrame.Position
-    for _ = 1, 5 do
-        rayParams.FilterDescendantsInstances = ignore
-        local hit = workspace:Raycast(origin, part.Position - origin, rayParams)
-        if not hit or hit.Instance:IsDescendantOf(char) then return true end
-        if hit.Instance.Transparency < 0.8 and hit.Instance.CanCollide then return false end
-        table.insert(ignore, hit.Instance)
-    end
-    return false
+    local hit = workspace:Raycast(origin, part.Position - origin, rayParams)
+    return hit == nil or hit.Instance:IsDescendantOf(char)
 end
 
--- se todos estão no mesmo time, o filtro de aliados não se aplica
-local function hasEnemyTeam()
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and plr.Team ~= LocalPlayer.Team then return true end
-    end
-    return false
-end
-
-local function evaluate(plr, cam, center, locked, teams)
+-- ignoreFov: quando true (alvo sticky), não aplica o limite de FOV
+local function evaluate(plr, cam, center, ignoreFov)
     if plr == LocalPlayer or plr.Parent ~= Players then return nil end
-    if CFG.teamCheck and teams and LocalPlayer.Team and plr.Team == LocalPlayer.Team then
-        return nil, "aliado"
-    end
+    if CFG.teamCheck and LocalPlayer.Team and plr.Team == LocalPlayer.Team then return nil end
     local char = plr.Character
-    local hum = char and char:FindFirstChildWhichIsA("Humanoid", true)
-    if not hum or hum.Health <= 0 then return nil, "sem vida" end
-    if CFG.ignoreFF and char:FindFirstChildOfClass("ForceField") then return nil, "ForceField" end
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return nil end
+    if CFG.ignoreFF and char:FindFirstChildOfClass("ForceField") then return nil end
     local part = aimPart(char)
-    if not part then return nil, "sem corpo" end
+    if not part then return nil end
+
     local dist = (part.Position - cam.CFrame.Position).Magnitude
-    if dist > CFG.maxDist then return nil, "longe" end
+    if dist > CFG.maxDist then return nil end
     local point = cam:WorldToViewportPoint(part.Position)
+    if point.Z <= 0 then return nil end
     local screenDist = (Vector2.new(point.X, point.Y) - center).Magnitude
-    -- alvo já travado não se perde por sair do FOV
-    if not locked and (point.Z <= 0 or screenDist > CFG.fov) then return nil, "fora do FOV" end
-    if CFG.wallCheck and not isVisible(cam, char, part) then return nil, "parede" end
+    if not ignoreFov and screenDist > CFG.fov then return nil end
+    if CFG.wallCheck and not isVisible(cam, char, part) then return nil end
     return part, screenDist, dist, hum.Health
 end
 
 local function pickTarget(cam, center)
-    local teams = hasEnemyTeam()
+    -- mantém o alvo atual mesmo que saia do FOV (sticky de verdade)
     if CFG.sticky and target then
-        local part = evaluate(target, cam, center, true, teams)
+        local part = evaluate(target, cam, center, true)
         if part then return target, part end
     end
-    local bestPlr, bestPart, bestScore, reasons = nil, nil, math.huge, {}
+    local bestPlr, bestPart, bestScore = nil, nil, math.huge
     for _, plr in ipairs(Players:GetPlayers()) do
-        local part, info, dist, health = evaluate(plr, cam, center, false, teams)
+        local part, screenDist, dist, health = evaluate(plr, cam, center, false)
         if part then
-            local score = info
-            if CFG.priority == "Distância" then score = dist
-            elseif CFG.priority == "Menor vida" then score = health end
-            if score < bestScore then bestPlr, bestPart, bestScore = plr, part, score end
-        elseif info then
-            reasons[info] = (reasons[info] or 0) + 1
+            local score = screenDist
+            if CFG.priority == "Distância" then
+                score = dist
+            elseif CFG.priority == "Menor vida" then
+                score = health
+            end
+            if score < bestScore then
+                bestPlr, bestPart, bestScore = plr, part, score
+            end
         end
     end
-    return bestPlr, bestPart, reasons
+    return bestPlr, bestPart
 end
 
-local bodyHum, oldRotate
-local function restoreBody()
-    if bodyHum then
-        local hum, value = bodyHum, oldRotate
-        pcall(function() hum.AutoRotate = value end)
-        bodyHum = nil
-    end
-end
--- o descarregamento chama Disconnect e devolve o giro normal
-table.insert(connections, { Disconnect = restoreBody })
-
-local function turnBody(pos)
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not CFG.body or not hum or not root or hum.Health <= 0 or hum.Sit then
-        restoreBody()
-        return
-    end
-    if bodyHum ~= hum then
-        restoreBody()
-        bodyHum, oldRotate = hum, hum.AutoRotate
-    end
-    hum.AutoRotate = false
-    local flat = Vector3.new(pos.X, root.Position.Y, pos.Z)
-    if (flat - root.Position).Magnitude > 0.5 then
-        root.CFrame = CFrame.lookAt(root.Position, flat)
-    end
+-- ============================================================
+-- Loop principal
+-- ============================================================
+local function isActive()
+    if not CFG.enabled then return false end
+    if CFG.activation == "Sempre" then return true end
+    if CFG.activation == "Botão na tela" then return touchHeld or rightHeld end
+    if CFG.activation == "Botão direito" then return rightHeld end
+    return false
 end
 
 local function step(dt)
@@ -220,46 +225,31 @@ local function step(dt)
     local cam = workspace.CurrentCamera
     if not cam then return end
     local center = screenCenter(cam)
+
     circle.Visible = CFG.enabled and CFG.showFov
     circle.Position = UDim2.fromOffset(center.X, center.Y)
     circle.Size = UDim2.fromOffset(CFG.fov * 2, CFG.fov * 2)
-    status.Visible = CFG.enabled
 
-    if not CFG.enabled or (CFG.activation ~= "Sempre" and not rightHeld) then
+    if not isActive() then
         target = nil
-        status.Text = "Segure o botão direito"
-        restoreBody()
         return
     end
 
-    local part, reasons
-    target, part, reasons = pickTarget(cam, center)
-    if not target or not part then
-        local list = {}
-        for name, n in pairs(reasons or {}) do table.insert(list, name .. ": " .. n) end
-        status.Text = "Sem alvo | " .. table.concat(list, ", ")
-        restoreBody()
-        return
-    end
-    status.Text = "Alvo: " .. target.Name
+    local part
+    target, part = pickTarget(cam, center)
+    if not target or not part then return end
 
     local pos = part.Position + part.AssemblyLinearVelocity * CFG.predict
-    local alpha = 1
-    if CFG.smooth > 0 then alpha = 1 - math.exp(-dt * 60 / (1 + CFG.smooth)) end
+    local origin = cam.CFrame.Position
+    if (pos - origin).Magnitude < 0.1 then return end
 
-    local point = cam:WorldToViewportPoint(pos)
-    if useMouse() and point.Z > 0 then
-        local delta = Vector2.new(point.X, point.Y) - UserInputService:GetMouseLocation()
-        local gain = math.min(alpha, 0.5)
-        mousemoverel(delta.X * gain, delta.Y * gain)
-    else
-        local origin = cam.CFrame.Position
-        if (pos - origin).Magnitude > 0.1 then
-            cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(origin, pos), alpha)
-        end
+    local alpha = 1
+    if CFG.smooth > 0 then
+        alpha = 1 - math.exp(-dt * 60 / (1 + CFG.smooth))
     end
-    turnBody(pos)
+    cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(origin, pos), alpha)
 end
+
 table.insert(connections, UserInputService.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton2 then rightHeld = true end
 end))
@@ -289,7 +279,7 @@ local Window = Rayfield:CreateWindow({
     ShowText = "Aimbot",
     Theme = "Default",
     ToggleUIKeybind = "K",
-    ConfigurationSaving = { Enabled = true, FolderName = "AimbotRayfield", FileName = "Config2" },
+    ConfigurationSaving = { Enabled = true, FolderName = "AimbotRayfield", FileName = "Config" },
     KeySystem = false,
 })
 
@@ -321,14 +311,26 @@ end
 
 local Main = Window:CreateTab("Aimbot")
 Main:CreateSection("Principal")
-local enabledToggle = toggle(Main, "Ativar Aimbot", "enabled")
+local enabledToggle = Main:CreateToggle({
+    Name = "Ativar Aimbot", CurrentValue = CFG.enabled, Flag = "enabled",
+    Callback = function(v) CFG.enabled = v; updateButtonVisual() end,
+})
 Main:CreateKeybind({
     Name = "Tecla para ligar/desligar", CurrentKeybind = "Q", HoldToInteract = false, Flag = "toggleKey",
-    Callback = function() if alive then enabledToggle:Set(not CFG.enabled) end end,
+    Callback = function()
+        if alive then
+            enabledToggle:Set(not CFG.enabled)
+            updateButtonVisual()
+        end
+    end,
 })
-dropdown(Main, "Ativação", "activation", { "Sempre", "Botão direito" })
-dropdown(Main, "Método", "method", { "Câmera", "Mouse" })
-toggle(Main, "Virar o corpo para o alvo", "body")
+
+-- opções de ativação válidas para o dispositivo
+local activationOptions = { "Sempre" }
+if isTouch then table.insert(activationOptions, "Botão na tela") end
+if hasMouse then table.insert(activationOptions, "Botão direito") end
+dropdown(Main, "Ativação", "activation", activationOptions)
+
 Main:CreateSection("Mira")
 dropdown(Main, "Parte do corpo", "part", { "Cabeça", "Peito", "Centro" })
 dropdown(Main, "Prioridade", "priority", { "Mira", "Distância", "Menor vida" })
@@ -354,7 +356,17 @@ local System = Window:CreateTab("Sistema")
 System:CreateButton({ Name = "Descarregar script", Callback = unload })
 
 -- roda depois da câmera padrão do Roblox
-RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value + 1, step)
+RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Camera.Value + 1, step)
 
 Rayfield:LoadConfiguration()
+
+-- corrige ativação salva que não existe no dispositivo atual
+if isTouch and not hasMouse and CFG.activation == "Botão direito" then
+    CFG.activation = "Botão na tela"
+elseif not isTouch and CFG.activation == "Botão na tela" then
+    CFG.activation = "Botão direito"
+end
+
+updateButtonVisual()
+
 Rayfield:Notify({ Title = "Aimbot", Content = "Carregado.", Duration = 4 })
