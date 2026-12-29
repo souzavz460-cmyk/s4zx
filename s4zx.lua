@@ -1,1552 +1,286 @@
 --[[
-===============================================================
-                    SOUZA ADMIN V13
-                 ÚNICO LOCALSCRIPT
-===============================================================
-
-StarterPlayer
-    > StarterPlayerScripts
-        > LocalScript
-
-PRINCIPAL
-    • Elevador
-    • Infinity Jump
-    • TP FROM
-    • Instant Steal
-    • DESCNY
-    • AntiLag
-
-VISUAIS
-    • XRay Outline
-    • ESP Line
-    • ESP Box
-    • Chams
-    • Nome
-    • Distância
-    • Vida
-    • Tool
-    • Visibility Check
-    • Team Check
-
-DIVERSOS
-    • Remover Elevador
-    • Desligar Visuais
-
-AJUSTES
-    • Tema
-    • Distância ESP
-    • Distância XRay
-    • Tamanho Interface
-
-TEMAS
-    • Ember
-    • Violet
-    • Ocean
-    • Crimson
-    • Mono
-===============================================================
+    AIMBOT + RAYFIELD (Luau, executor) - PC e celular
+    Tecla K abre/fecha a interface no PC.
 ]]
 
-------------------------------------------------------------
--- SERVICES
-------------------------------------------------------------
-
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
-local UIS = game:GetService("UserInputService")
-local Lighting = game:GetService("Lighting")
-
-------------------------------------------------------------
--- PLAYER / CAMERA
-------------------------------------------------------------
-
-local Player = Players.LocalPlayer
-local PlayerGui = Player:WaitForChild("PlayerGui")
-
-local Camera = workspace.CurrentCamera
-
-while not Camera do
-	task.wait()
-	Camera = workspace.CurrentCamera
+local genv = (type(getgenv) == "function" and getgenv()) or _G
+if type(genv.AimbotRayfieldUnload) == "function" then
+    pcall(genv.AimbotRayfieldUnload)
 end
 
-workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-	if workspace.CurrentCamera then
-		Camera = workspace.CurrentCamera
-	end
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer      = Players.LocalPlayer
+
+local okLib, Rayfield = pcall(function()
+    return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 end)
+if not okLib or not Rayfield then
+    warn("[Aimbot] Não foi possível carregar a Rayfield: " .. tostring(Rayfield))
+    return
+end
 
-------------------------------------------------------------
--- CONFIG
-------------------------------------------------------------
-
-local CONFIG = {
-
-	Logo = "rbxthumb://type=Asset&id=98880379063768&w=420&h=420",
-
-	Width = 700,
-	Height = 430,
-	SidebarWidth = 154,
-
-	--------------------------------------------------------
-	-- ELEVATOR
-	--------------------------------------------------------
-
-	PlatformSize = Vector3.new(6.5, 0.65, 6.5),
-
-	StepHeight = 2.10,
-	MaxLevel = 25,
-
-	UpSpeed = 4.0,
-	DownSpeed = 2.0,
-
-	-- não aceita outro +/- enquanto ainda está
-	-- terminando um nível
-	ElevatorArrivalTolerance = 0.04,
-
-	-- evita continuar descendo se o player
-	-- perdeu contato com a plataforma
-	MaximumDownGap = 2.7,
-
-	RecoveryDistance = 45,
-
-	--------------------------------------------------------
-	-- TP
-	--------------------------------------------------------
-
-	TPDistance = 30,
-	TPSearchAfterWall = 12,
-
-	--------------------------------------------------------
-	-- INSTANT STEAL
-	--------------------------------------------------------
-
-	StealMaxDistance = 18,
-
-	--------------------------------------------------------
-	-- ESP
-	--------------------------------------------------------
-
-	ESPDistance = 450,
-	VisibilityRefreshRate = 0.12,
-
-	--------------------------------------------------------
-	-- XRAY
-	--------------------------------------------------------
-
-	XRayDistance = 180,
-	XRayMaxObjects = 160,
-	XRayRefreshRate = 1,
-	XRayMinimumMagnitude = 7,
+-- ============================================================
+-- Configuração
+-- ============================================================
+local soToque = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
+local CFG = {
+    enabled    = false,
+    activation = soToque and "Sempre" or "Botão direito",
+    part       = "Cabeça",
+    priority   = "Mira",
+    fov        = 150,
+    smooth     = 5,
+    predict    = 0,
+    maxDist    = 1000,
+    sticky     = true,
+    teamCheck  = true,
+    wallCheck  = true,
+    ignoreFF   = true,
+    showFov    = true,
+    fovColor   = Color3.fromRGB(255, 70, 70),
 }
 
-------------------------------------------------------------
--- FONT
-------------------------------------------------------------
+local STEP_NAME = "AimbotRayfieldStep"
+local alive = true
+local target = nil
+local rightHeld = false
+local connections = {}
 
-local FONT_REGULAR = Font.new(
-	"rbxasset://fonts/families/GothamSSm.json",
-	Enum.FontWeight.Regular,
-	Enum.FontStyle.Normal
-)
+-- ============================================================
+-- Círculo de FOV
+-- ============================================================
+local gui = Instance.new("ScreenGui")
+gui.Name = "AimbotFov"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
-local FONT_MEDIUM = Font.new(
-	"rbxasset://fonts/families/GothamSSm.json",
-	Enum.FontWeight.Medium,
-	Enum.FontStyle.Normal
-)
+local circle = Instance.new("Frame")
+circle.AnchorPoint = Vector2.new(0.5, 0.5)
+circle.BackgroundTransparency = 1
+circle.Visible = false
+circle.Parent = gui
 
-local FONT_BOLD = Font.new(
-	"rbxasset://fonts/families/GothamSSm.json",
-	Enum.FontWeight.Bold,
-	Enum.FontStyle.Normal
-)
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(1, 0)
+corner.Parent = circle
 
-------------------------------------------------------------
--- THEMES
-------------------------------------------------------------
+local stroke = Instance.new("UIStroke")
+stroke.Thickness = 1.5
+stroke.Color = CFG.fovColor
+stroke.Parent = circle
 
-local THEMES = {
-
-	Ember = {
-
-		BG = Color3.fromRGB(5, 9, 15),
-		BG2 = Color3.fromRGB(9, 15, 24),
-		Sidebar = Color3.fromRGB(3, 7, 12),
-
-		Card = Color3.fromRGB(17, 27, 40),
-		Control = Color3.fromRGB(7, 15, 25),
-		Stroke = Color3.fromRGB(35, 48, 63),
-
-		Text = Color3.fromRGB(246, 248, 251),
-		Sub = Color3.fromRGB(157, 170, 186),
-		Muted = Color3.fromRGB(89, 105, 125),
-
-		Accent = Color3.fromRGB(255, 76, 22),
-		Accent2 = Color3.fromRGB(255, 118, 49),
-	},
-
-	Violet = {
-
-		BG = Color3.fromRGB(7, 6, 15),
-		BG2 = Color3.fromRGB(14, 11, 28),
-		Sidebar = Color3.fromRGB(5, 4, 12),
-
-		Card = Color3.fromRGB(23, 19, 39),
-		Control = Color3.fromRGB(12, 9, 25),
-		Stroke = Color3.fromRGB(54, 44, 78),
-
-		Text = Color3.fromRGB(249, 247, 255),
-		Sub = Color3.fromRGB(176, 163, 201),
-		Muted = Color3.fromRGB(109, 95, 142),
-
-		Accent = Color3.fromRGB(139, 87, 255),
-		Accent2 = Color3.fromRGB(177, 131, 255),
-	},
-
-	Ocean = {
-
-		BG = Color3.fromRGB(3, 10, 16),
-		BG2 = Color3.fromRGB(7, 20, 30),
-		Sidebar = Color3.fromRGB(2, 8, 13),
-
-		Card = Color3.fromRGB(12, 29, 41),
-		Control = Color3.fromRGB(5, 17, 26),
-		Stroke = Color3.fromRGB(29, 59, 76),
-
-		Text = Color3.fromRGB(244, 250, 255),
-		Sub = Color3.fromRGB(147, 183, 201),
-		Muted = Color3.fromRGB(79, 124, 146),
-
-		Accent = Color3.fromRGB(35, 166, 255),
-		Accent2 = Color3.fromRGB(82, 196, 255),
-	},
-
-	Crimson = {
-
-		BG = Color3.fromRGB(13, 4, 7),
-		BG2 = Color3.fromRGB(25, 7, 11),
-		Sidebar = Color3.fromRGB(9, 3, 5),
-
-		Card = Color3.fromRGB(37, 14, 20),
-		Control = Color3.fromRGB(22, 7, 11),
-		Stroke = Color3.fromRGB(73, 29, 41),
-
-		Text = Color3.fromRGB(255, 245, 248),
-		Sub = Color3.fromRGB(205, 154, 167),
-		Muted = Color3.fromRGB(143, 84, 100),
-
-		Accent = Color3.fromRGB(239, 48, 82),
-		Accent2 = Color3.fromRGB(255, 88, 116),
-	},
-
-	Mono = {
-
-		BG = Color3.fromRGB(7, 7, 9),
-		BG2 = Color3.fromRGB(14, 14, 18),
-		Sidebar = Color3.fromRGB(4, 4, 6),
-
-		Card = Color3.fromRGB(22, 22, 27),
-		Control = Color3.fromRGB(12, 12, 16),
-		Stroke = Color3.fromRGB(54, 54, 65),
-
-		Text = Color3.fromRGB(250, 250, 252),
-		Sub = Color3.fromRGB(174, 174, 184),
-		Muted = Color3.fromRGB(108, 108, 122),
-
-		Accent = Color3.fromRGB(225, 225, 233),
-		Accent2 = Color3.fromRGB(255, 255, 255),
-	},
+-- ============================================================
+-- Seleção de alvo
+-- ============================================================
+local PARTS = {
+    ["Cabeça"] = { "Head", "UpperTorso", "Torso", "HumanoidRootPart" },
+    ["Peito"]  = { "UpperTorso", "Torso", "HumanoidRootPart", "Head" },
+    ["Centro"] = { "HumanoidRootPart", "LowerTorso", "Torso", "Head" },
 }
 
-local ThemeOrder = {
-	"Ember",
-	"Violet",
-	"Ocean",
-	"Crimson",
-	"Mono"
-}
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
 
-local ThemeIndex = 1
-local CurrentTheme = ThemeOrder[ThemeIndex]
-
-local function Theme()
-	return THEMES[CurrentTheme]
+local function screenCenter(cam)
+    if UserInputService.MouseEnabled then
+        return UserInputService:GetMouseLocation()
+    end
+    return cam.ViewportSize * 0.5
 end
 
-------------------------------------------------------------
--- THEME SYSTEM
-------------------------------------------------------------
-
-local ThemeBindings = {}
-local ThemeCallbacks = {}
-
-local function BindTheme(object, property, key)
-
-	table.insert(ThemeBindings, {
-		Object = object,
-		Property = property,
-		Key = key
-	})
-
-	if object and Theme()[key] ~= nil then
-		object[property] = Theme()[key]
-	end
+local function aimPart(char)
+    for _, name in ipairs(PARTS[CFG.part] or PARTS["Cabeça"]) do
+        local part = char:FindFirstChild(name)
+        if part and part:IsA("BasePart") then return part end
+    end
+    return nil
 end
 
-local function RegisterThemeRefresh(callback)
-	table.insert(ThemeCallbacks, callback)
+local function isVisible(cam, char, part)
+    local ignore = { cam }
+    if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
+    rayParams.FilterDescendantsInstances = ignore
+    local origin = cam.CFrame.Position
+    local hit = workspace:Raycast(origin, part.Position - origin, rayParams)
+    return hit == nil or hit.Instance:IsDescendantOf(char)
 end
 
-------------------------------------------------------------
--- HELPERS
-------------------------------------------------------------
+-- devolve parte, distância na tela, distância no mundo e vida (ou nil se inválido)
+local function evaluate(plr, cam, center)
+    if plr == LocalPlayer or plr.Parent ~= Players then return nil end
+    if CFG.teamCheck and LocalPlayer.Team and plr.Team == LocalPlayer.Team then return nil end
+    local char = plr.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return nil end
+    if CFG.ignoreFF and char:FindFirstChildOfClass("ForceField") then return nil end
+    local part = aimPart(char)
+    if not part then return nil end
 
-local function Corner(object, radius)
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, radius)
-	corner.Parent = object
-
-	return corner
+    local dist = (part.Position - cam.CFrame.Position).Magnitude
+    if dist > CFG.maxDist then return nil end
+    local point = cam:WorldToViewportPoint(part.Position)
+    if point.Z <= 0 then return nil end
+    local screenDist = (Vector2.new(point.X, point.Y) - center).Magnitude
+    if screenDist > CFG.fov then return nil end
+    if CFG.wallCheck and not isVisible(cam, char, part) then return nil end
+    return part, screenDist, dist, hum.Health
 end
 
-local function Stroke(object, key, thickness, transparency)
-
-	local stroke = Instance.new("UIStroke")
-
-	stroke.Thickness = thickness or 1
-	stroke.Transparency = transparency or 0
-
-	stroke.Parent = object
-
-	BindTheme(
-		stroke,
-		"Color",
-		key or "Stroke"
-	)
-
-	return stroke
+local function pickTarget(cam, center)
+    if CFG.sticky and target then
+        local part = evaluate(target, cam, center)
+        if part then return target, part end
+    end
+    local bestPlr, bestPart, bestScore = nil, nil, math.huge
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local part, screenDist, dist, health = evaluate(plr, cam, center)
+        if part then
+            local score = screenDist
+            if CFG.priority == "Distância" then
+                score = dist
+            elseif CFG.priority == "Menor vida" then
+                score = health
+            end
+            if score < bestScore then
+                bestPlr, bestPart, bestScore = plr, part, score
+            end
+        end
+    end
+    return bestPlr, bestPart
 end
 
-local function Tween(object, duration, properties)
+-- ============================================================
+-- Loop principal
+-- ============================================================
+local function step(dt)
+    if not alive then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local center = screenCenter(cam)
 
-	local tween = TweenService:Create(
-		object,
+    circle.Visible = CFG.enabled and CFG.showFov
+    circle.Position = UDim2.fromOffset(center.X, center.Y)
+    circle.Size = UDim2.fromOffset(CFG.fov * 2, CFG.fov * 2)
 
-		TweenInfo.new(
-			duration,
-			Enum.EasingStyle.Quart,
-			Enum.EasingDirection.Out
-		),
+    local active = CFG.enabled and (CFG.activation == "Sempre" or rightHeld)
+    if not active then
+        target = nil
+        return
+    end
 
-		properties
-	)
+    local part
+    target, part = pickTarget(cam, center)
+    if not target or not part then return end
 
-	tween:Play()
+    local pos = part.Position + part.AssemblyLinearVelocity * CFG.predict
+    local origin = cam.CFrame.Position
+    if (pos - origin).Magnitude < 0.1 then return end
 
-	return tween
+    -- suavização independente do FPS; 0 = trava instantânea
+    local alpha = 1
+    if CFG.smooth > 0 then
+        alpha = 1 - math.exp(-dt * 60 / (1 + CFG.smooth))
+    end
+    cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(origin, pos), alpha)
 end
 
-local function ApplyTheme(name)
+table.insert(connections, UserInputService.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then rightHeld = true end
+end))
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then rightHeld = false end
+end))
 
-	if not THEMES[name] then
-		return
-	end
+local function unload()
+    if not alive then return end
+    alive = false
+    pcall(function() RunService:UnbindFromRenderStep(STEP_NAME) end)
+    for _, c in ipairs(connections) do c:Disconnect() end
+    gui:Destroy()
+    genv.AimbotRayfieldUnload = nil
+    pcall(function() Rayfield:Destroy() end)
+end
+genv.AimbotRayfieldUnload = unload
 
-	CurrentTheme = name
+-- ============================================================
+-- Interface Rayfield
+-- ============================================================
+local Window = Rayfield:CreateWindow({
+    Name = "Aimbot",
+    Icon = 0,
+    LoadingTitle = "Aimbot",
+    LoadingSubtitle = "Carregando...",
+    ShowText = "Aimbot",
+    Theme = "Default",
+    ToggleUIKeybind = "K",
+    ConfigurationSaving = { Enabled = true, FolderName = "AimbotRayfield", FileName = "Config" },
+    KeySystem = false,
+})
 
-	for _, binding in ipairs(ThemeBindings) do
-
-		local object = binding.Object
-
-		if object and object.Parent then
-
-			local value =
-				Theme()[binding.Key]
-
-			if typeof(value) == "Color3" then
-
-				Tween(
-					object,
-					0.18,
-					{
-						[binding.Property] = value
-					}
-				)
-
-			elseif value ~= nil then
-
-				object[binding.Property] =
-					value
-			end
-		end
-	end
-
-	for _, callback in ipairs(ThemeCallbacks) do
-		pcall(callback)
-	end
+local function toggle(tab, name, key)
+    return tab:CreateToggle({
+        Name = name, CurrentValue = CFG[key], Flag = key,
+        Callback = function(v) CFG[key] = v end,
+    })
 end
 
-------------------------------------------------------------
--- CLEAN OLD
-------------------------------------------------------------
-
-for _, name in ipairs({
-	"SouzaAdminV13",
-	"SouzaVisualV13"
-}) do
-
-	local old =
-		PlayerGui:FindFirstChild(name)
-
-	if old then
-		old:Destroy()
-	end
+local function slider(tab, name, key, min, max, inc, suffix)
+    return tab:CreateSlider({
+        Name = name, Range = { min, max }, Increment = inc, Suffix = suffix,
+        CurrentValue = CFG[key], Flag = key,
+        Callback = function(v) CFG[key] = v end,
+    })
 end
 
-local oldPlatform =
-	workspace:FindFirstChild(
-		"SouzaElevatorV13"
-	)
-
-if oldPlatform then
-	oldPlatform:Destroy()
+local function dropdown(tab, name, key, options)
+    return tab:CreateDropdown({
+        Name = name, Options = options, CurrentOption = { CFG[key] },
+        MultipleOptions = false, Flag = key,
+        Callback = function(v)
+            CFG[key] = (type(v) == "table" and v[1]) or (type(v) == "string" and v) or CFG[key]
+            target = nil
+        end,
+    })
 end
 
-------------------------------------------------------------
--- CHARACTER
-------------------------------------------------------------
-
-local Character
-local Humanoid
-local Root
-
-local function SetupCharacter(char)
-
-	Character = char
-
-	Humanoid =
-		char:WaitForChild("Humanoid")
-
-	Root =
-		char:WaitForChild("HumanoidRootPart")
-end
-
-if Player.Character then
-	task.spawn(
-		SetupCharacter,
-		Player.Character
-	)
-end
-
-Player.CharacterAdded:Connect(function(char)
-
-	task.wait(0.12)
-
-	SetupCharacter(char)
-end)
-
-------------------------------------------------------------
--- ========================================================
--- INFINITY JUMP
--- ========================================================
-------------------------------------------------------------
-
-local InfinityJumpEnabled = false
-
-UIS.JumpRequest:Connect(function()
-
-	if not InfinityJumpEnabled then
-		return
-	end
-
-	if not Humanoid
-		or not Humanoid.Parent
-		or Humanoid.Health <= 0
-	then
-		return
-	end
-
-	Humanoid:ChangeState(
-		Enum.HumanoidStateType.Jumping
-	)
-end)
-
-------------------------------------------------------------
--- ========================================================
--- ELEVATOR V13
--- ========================================================
-------------------------------------------------------------
-
-local Platform = nil
-
-local ElevatorLevel = 0
-
-local ElevatorBaseY = nil
-
-local ElevatorCurrentY = nil
-
-local ElevatorTargetY = nil
-
-local ElevatorMoving = false
-
-local LastElevatorRootPosition = nil
-
-------------------------------------------------------------
--- FEET
-------------------------------------------------------------
-
-local function GetFeetY()
-
-	if not Root
-		or not Humanoid
-	then
-		return nil
-	end
-
-	return Root.Position.Y
-		- Humanoid.HipHeight
-		- Root.Size.Y / 2
-end
-
-------------------------------------------------------------
--- PLATFORM DESIGN
-------------------------------------------------------------
-
-local function CreatePlatformDesign(part)
-
-	local surface =
-		Instance.new("SurfaceGui")
-
-	surface.Face =
-		Enum.NormalId.Top
-
-	surface.SizingMode =
-		Enum.SurfaceGuiSizingMode.PixelsPerStud
-
-	surface.PixelsPerStud = 45
-	surface.LightInfluence = 0
-	surface.Parent = part
-
-	--------------------------------------------------------
-
-	local background =
-		Instance.new("Frame")
-
-	background.Size =
-		UDim2.fromScale(1, 1)
-
-	background.BorderSizePixel = 0
-
-	background.Parent =
-		surface
-
-	BindTheme(
-		background,
-		"BackgroundColor3",
-		"BG2"
-	)
-
-	--------------------------------------------------------
-
-	local gradient =
-		Instance.new("UIGradient")
-
-	gradient.Rotation = 35
-	gradient.Parent = background
-
-	local function refreshGradient()
-
-		local t = Theme()
-
-		gradient.Color =
-			ColorSequence.new({
-
-				ColorSequenceKeypoint.new(
-					0,
-					t.Accent
-				),
-
-				ColorSequenceKeypoint.new(
-					0.35,
-					t.BG2
-				),
-
-				ColorSequenceKeypoint.new(
-					1,
-					t.BG
-				)
-			})
-	end
-
-	refreshGradient()
-
-	RegisterThemeRefresh(
-		refreshGradient
-	)
-
-	Stroke(
-		background,
-		"Accent",
-		3,
-		0.05
-	)
-
-	--------------------------------------------------------
-
-	local fallback =
-		Instance.new("TextLabel")
-
-	fallback.Size =
-		UDim2.fromScale(1, 1)
-
-	fallback.BackgroundTransparency = 1
-
-	fallback.Text = "S"
-
-	fallback.TextScaled = true
-
-	fallback.TextTransparency = 0.72
-
-	fallback.FontFace =
-		FONT_BOLD
-
-	fallback.Parent =
-		background
-
-	BindTheme(
-		fallback,
-		"TextColor3",
-		"Accent"
-	)
-
-	--------------------------------------------------------
-
-	local logo =
-		Instance.new("ImageLabel")
-
-	logo.AnchorPoint =
-		Vector2.new(0.5, 0.5)
-
-	logo.Position =
-		UDim2.fromScale(0.5, 0.5)
-
-	logo.Size =
-		UDim2.fromScale(0.57, 0.57)
-
-	logo.BackgroundTransparency = 1
-
-	logo.Image = CONFIG.Logo
-
-	logo.ScaleType =
-		Enum.ScaleType.Fit
-
-	logo.Parent =
-		background
-end
-
-------------------------------------------------------------
--- CREATE ELEVATOR
-------------------------------------------------------------
-
-local function CreateElevator()
-
-	if Platform and Platform.Parent then
-		return
-	end
-
-	if not Root then
-		return
-	end
-
-	local feet =
-		GetFeetY()
-
-	if not feet then
-		return
-	end
-
-	ElevatorLevel = 1
-
-	ElevatorBaseY =
-		feet
-		- CONFIG.PlatformSize.Y / 2
-		- 0.05
-
-	ElevatorCurrentY =
-		ElevatorBaseY
-
-	ElevatorTargetY =
-		ElevatorBaseY
-
-	ElevatorMoving = false
-
-	LastElevatorRootPosition =
-		Root.Position
-
-	--------------------------------------------------------
-
-	Platform =
-		Instance.new("Part")
-
-	Platform.Name =
-		"SouzaElevatorV13"
-
-	Platform.Size =
-		CONFIG.PlatformSize
-
-	Platform.Anchored = true
-	Platform.CanCollide = true
-	Platform.CanTouch = false
-	Platform.CanQuery = false
-	Platform.CastShadow = false
-
-	Platform.Material =
-		Enum.Material.SmoothPlastic
-
-	Platform.Color =
-		Color3.fromRGB(
-			12,
-			17,
-			26
-		)
-
-	Platform.TopSurface =
-		Enum.SurfaceType.Smooth
-
-	Platform.BottomSurface =
-		Enum.SurfaceType.Smooth
-
-	Platform.CFrame =
-		CFrame.new(
-			Root.Position.X,
-			ElevatorCurrentY,
-			Root.Position.Z
-		)
-
-	Platform.Parent =
-		workspace
-
-	CreatePlatformDesign(
-		Platform
-	)
-end
-
-------------------------------------------------------------
--- REMOVE
-------------------------------------------------------------
-
-local function RemoveElevator()
-
-	ElevatorLevel = 0
-
-	ElevatorBaseY = nil
-	ElevatorCurrentY = nil
-	ElevatorTargetY = nil
-
-	ElevatorMoving = false
-
-	LastElevatorRootPosition = nil
-
-	if Platform then
-
-		Platform:Destroy()
-
-		Platform = nil
-	end
-end
-
-------------------------------------------------------------
--- REBASE
-------------------------------------------------------------
-
-local function RebaseElevator()
-
-	if not Platform
-		or not Root
-	then
-		return
-	end
-
-	local feet =
-		GetFeetY()
-
-	if not feet then
-		return
-	end
-
-	local offset =
-		math.max(
-			ElevatorLevel - 1,
-			0
-		)
-		* CONFIG.StepHeight
-
-	ElevatorCurrentY =
-		feet
-		- Platform.Size.Y / 2
-		- 0.05
-
-	ElevatorBaseY =
-		ElevatorCurrentY
-		- offset
-
-	ElevatorTargetY =
-		ElevatorCurrentY
-
-	ElevatorMoving = false
-
-	LastElevatorRootPosition =
-		Root.Position
-end
-
-------------------------------------------------------------
--- CHANGE LEVEL
-------------------------------------------------------------
-
-local function ChangeElevatorLevel(direction)
-
-	if not Root or not Humanoid then
-
-		return false,
-			"Personagem indisponível"
-	end
-
-	if not Platform then
-
-		if direction < 0 then
-
-			return false,
-				"Desativado"
-		end
-
-		CreateElevator()
-
-		return true,
-			"Nível 1"
-	end
-
-	--------------------------------------------------------
-	-- NÃO ACEITA SPAM DURANTE TRANSIÇÃO
-	--------------------------------------------------------
-
-	if ElevatorMoving then
-
-		return false,
-			"Aguarde o nível terminar"
-	end
-
-	--------------------------------------------------------
-
-	local newLevel =
-		ElevatorLevel + direction
-
-	if newLevel <= 0 then
-
-		RemoveElevator()
-
-		return true,
-			"Desativado"
-	end
-
-	newLevel =
-		math.clamp(
-			newLevel,
-			1,
-			CONFIG.MaxLevel
-		)
-
-	if newLevel == ElevatorLevel then
-
-		return false,
-			"Limite"
-	end
-
-	ElevatorLevel =
-		newLevel
-
-	ElevatorTargetY =
-		ElevatorBaseY
-		+ (
-			ElevatorLevel - 1
-		)
-		* CONFIG.StepHeight
-
-	ElevatorMoving = true
-
-	return true,
-		"Nível "
-		.. ElevatorLevel
-end
-
-------------------------------------------------------------
--- ELEVATOR LOOP
-------------------------------------------------------------
-
-RunService.Heartbeat:Connect(function(dt)
-
-	if not Platform
-		or not Platform.Parent
-		or not Root
-		or not Root.Parent
-		or not Humanoid
-		or Humanoid.Health <= 0
-	then
-		return
-	end
-
-	local position =
-		Root.Position
-
-	--------------------------------------------------------
-	-- MOVIMENTO EXTERNO GRANDE
-	--------------------------------------------------------
-
-	if LastElevatorRootPosition then
-
-		local delta =
-			(
-				position
-				- LastElevatorRootPosition
-			).Magnitude
-
-		if delta >
-			CONFIG.RecoveryDistance
-		then
-
-			RebaseElevator()
-
-			return
-		end
-	end
-
-	LastElevatorRootPosition =
-		position
-
-	--------------------------------------------------------
-	-- MOVE Y
-	--------------------------------------------------------
-
-	if ElevatorCurrentY
-		and ElevatorTargetY
-	then
-
-		local difference =
-			ElevatorTargetY
-			- ElevatorCurrentY
-
-		if math.abs(difference)
-			<= CONFIG.ElevatorArrivalTolerance
-		then
-
-			ElevatorCurrentY =
-				ElevatorTargetY
-
-			ElevatorMoving =
-				false
-
-		else
-
-			local speed
-
-			------------------------------------------------
-			-- UP
-			------------------------------------------------
-
-			if difference > 0 then
-
-				speed =
-					CONFIG.UpSpeed
-
-			------------------------------------------------
-			-- DOWN
-			------------------------------------------------
-
-			else
-
-				speed =
-					CONFIG.DownSpeed
-
-				local feet =
-					GetFeetY()
-
-				local platformTop =
-					ElevatorCurrentY
-					+ Platform.Size.Y / 2
-
-				if feet then
-
-					local gap =
-						feet
-						- platformTop
-
-					if gap >
-						CONFIG.MaximumDownGap
-					then
-
-						speed = 0
-					end
-				end
-			end
-
-			------------------------------------------------
-
-			if speed > 0 then
-
-				local maxStep =
-					speed * dt
-
-				if math.abs(difference)
-					<= maxStep
-				then
-
-					ElevatorCurrentY =
-						ElevatorTargetY
-
-					ElevatorMoving =
-						false
-
-				else
-
-					ElevatorCurrentY +=
-						math.sign(difference)
-						* maxStep
-				end
-			end
-		end
-	end
-
-	--------------------------------------------------------
-	-- SOMENTE A PLATAFORMA É MOVIMENTADA
-	--------------------------------------------------------
-
-	Platform.CFrame =
-		CFrame.new(
-			position.X,
-			ElevatorCurrentY,
-			position.Z
-		)
-end)
-
-------------------------------------------------------------
--- ========================================================
--- TP FROM
--- ========================================================
-------------------------------------------------------------
-
-local TPBusy = false
-
-------------------------------------------------------------
--- POSITION CLEAR
-------------------------------------------------------------
-
-local function TPPositionClear(
-	position,
-	wall
-)
-
-	if not Character then
-		return false
-	end
-
-	local _, charSize =
-		Character:GetBoundingBox()
-
-	local checkSize =
-		Vector3.new(
-
-			math.max(
-				charSize.X * 0.58,
-				2
-			),
-
-			math.max(
-				charSize.Y * 0.68,
-				3
-			),
-
-			math.max(
-				charSize.Z * 0.58,
-				2
-			)
-		)
-
-	local params =
-		OverlapParams.new()
-
-	params.FilterType =
-		Enum.RaycastFilterType.Exclude
-
-	local ignore = {
-		Character,
-		wall
-	}
-
-	if Platform then
-		table.insert(
-			ignore,
-			Platform
-		)
-	end
-
-	params.FilterDescendantsInstances =
-		ignore
-
-	local parts =
-		workspace:GetPartBoundsInBox(
-			CFrame.new(position),
-			checkSize,
-			params
-		)
-
-	for _, part in ipairs(parts) do
-
-		if part:IsA("BasePart")
-			and part.CanCollide
-		then
-
-			return false
-		end
-	end
-
-	return true
-end
-
-------------------------------------------------------------
--- CALCULATE WALL EXIT
-------------------------------------------------------------
-
-local function CalculateWallExit(
-	part,
-	hitPosition,
-	worldDirection
-)
-
-	worldDirection =
-		worldDirection.Unit
-
-	local localOrigin =
-		part.CFrame:PointToObjectSpace(
-
-			hitPosition
-			+ worldDirection * 0.04
-
-		)
-
-	local localDirection =
-		part.CFrame:VectorToObjectSpace(
-			worldDirection
-		)
-
-	local half =
-		part.Size / 2
-
-	local tMin = -math.huge
-	local tMax = math.huge
-
-	--------------------------------------------------------
-
-	local function Axis(o, d, h)
-
-		if math.abs(d) < 0.00001 then
-
-			if o < -h or o > h then
-				return false
-			end
-
-			return true
-		end
-
-		local a =
-			(-h - o) / d
-
-		local b =
-			(h - o) / d
-
-		if a > b then
-			a, b = b, a
-		end
-
-		tMin =
-			math.max(
-				tMin,
-				a
-			)
-
-		tMax =
-			math.min(
-				tMax,
-				b
-			)
-
-		return tMin <= tMax
-	end
-
-	--------------------------------------------------------
-
-	if not Axis(
-		localOrigin.X,
-		localDirection.X,
-		half.X
-	) then
-		return nil
-	end
-
-	if not Axis(
-		localOrigin.Y,
-		localDirection.Y,
-		half.Y
-	) then
-		return nil
-	end
-
-	if not Axis(
-		localOrigin.Z,
-		localDirection.Z,
-		half.Z
-	) then
-		return nil
-	end
-
-	if tMax < 0
-		or tMax == math.huge
-	then
-		return nil
-	end
-
-	local localExit =
-		localOrigin
-		+ localDirection
-		* (
-			tMax + 0.04
-		)
-
-	return part.CFrame:PointToWorldSpace(
-		localExit
-	)
-end
-
-------------------------------------------------------------
--- TP
-------------------------------------------------------------
-
-local function TPFrom()
-
-	if TPBusy then
-		return false, "Aguarde"
-	end
-
-	if not Root
-		or not Character
-		or not Humanoid
-	then
-
-		return false,
-			"Personagem indisponível"
-	end
-
-	TPBusy = true
-
-	local look =
-		Camera.CFrame.LookVector
-
-	local direction =
-		Vector3.new(
-			look.X,
-			0,
-			look.Z
-		)
-
-	if direction.Magnitude < 0.05 then
-
-		direction =
-			Vector3.new(
-				Root.CFrame.LookVector.X,
-				0,
-				Root.CFrame.LookVector.Z
-			)
-	end
-
-	if direction.Magnitude < 0.01 then
-
-		TPBusy = false
-
-		return false,
-			"Direção inválida"
-	end
-
-	direction =
-		direction.Unit
-
-	--------------------------------------------------------
-	-- RAY
-	--------------------------------------------------------
-
-	local params =
-		RaycastParams.new()
-
-	params.FilterType =
-		Enum.RaycastFilterType.Exclude
-
-	local ignore = {
-		Character
-	}
-
-	if Platform then
-		table.insert(
-			ignore,
-			Platform
-		)
-	end
-
-	params.FilterDescendantsInstances =
-		ignore
-
-	params.IgnoreWater = true
-
-	--------------------------------------------------------
-
-	local origin =
-		Root.Position
-		+ Vector3.new(
-			0,
-			0.4,
-			0
-		)
-
-	local result =
-		workspace:Raycast(
-			origin,
-			direction * CONFIG.TPDistance,
-			params
-		)
-
-	if not result then
-
-		TPBusy = false
-
-		return false,
-			"Sem parede na frente"
-	end
-
-	local wall =
-		result.Instance
-
-	if not wall:IsA("BasePart") then
-
-		TPBusy = false
-
-		return false,
-			"Objeto incompatível"
-	end
-
-	if math.abs(result.Normal.Y) >
-		0.72
-	then
-
-		TPBusy = false
-
-		return false,
-			"Aponte para uma parede"
-	end
-
-	--------------------------------------------------------
-
-	local exit =
-		CalculateWallExit(
-			wall,
-			result.Position,
-			direction
-		)
-
-	if not exit then
-
-		TPBusy = false
-
-		return false,
-			"Não achei o outro lado"
-	end
-
-	--------------------------------------------------------
-	-- FIND FREE DESTINATION
-	--------------------------------------------------------
-
-	local destination = nil
-
-	for distance =
-		2.5,
-		CONFIG.TPSearchAfterWall,
-		0.5
-	do
-
-		local candidate =
-			exit
-			+ direction * distance
-
-		candidate =
-			Vector3.new(
-				candidate.X,
-				Root.Position.Y,
-				candidate.Z
-			)
-
-		if TPPositionClear(
-			candidate,
-			wall
-		) then
-
-			destination =
-				candidate
-
-			break
-		end
-	end
-
-	if not destination then
-
-		TPBusy = false
-
-		return false,
-			"Sem espaço livre"
-	end
-
-	--------------------------------------------------------
-	-- SINGLE TELEPORT
-	--------------------------------------------------------
-
-	Character:PivotTo(
-
-		CFrame.lookAt(
-			destination,
-			destination + direction
-		)
-
-	)
-
-	if Platform then
-
-		task.defer(
-			RebaseElevator
-		)
-	end
-
-	TPBusy = false
-
-	return true,
-		"Atravessou "
-		.. wall.Name
-end
-
-------------------------------------------------------------
--- ========================================================
--- INSTANT STEAL
--- ========================================================
-------------------------------------------------------------
-
-local StealKeywords = {
-
-	"steal",
-	"roubar",
-	"roubo",
-	"pegar",
-	"take",
-	"grab",
-	"collect",
-}
-
-------------------------------------------------------------
--- PROMPT POSITION
-------------------------------------------------------------
-
-local function PromptPosition(prompt)
-
-	local parent =
-		prompt.Parent
-
-	if not parent then
-		return nil
-	end
-
-	if parent:IsA("Attachment") then
-		return parent.WorldPosition
-	end
-
-	if parent:IsA("BasePart") then
-		return parent.Position
-	end
-
-	local model =
-		parent:FindFirstAncestorOfClass(
-			"Model"
-		)
-
-	if model then
-
-		local success,
-			pivot =
-			pcall(function()
-				return model:GetPivot()
-			end)
-
-		if success then
-			return pivot.Position
-		end
-	end
-
-	return nil
-end
-
-------------------------------------------------------------
--- IS STEAL PROMPT
-------------------------------------------------------------
-
-local function IsStealPrompt(prompt)
-
-	if not prompt:IsA(
-		"ProximityPrompt"
-	) then
-		return false
-	end
-
-	if not prompt.Enabled then
-		return false
-	end
-
-	--------------------------------------------------------
-	-- melhor opção para seu próprio jogo:
-	--
-	-- prompt:SetAttribute("Stealable", true)
-	--------------------------------------------------------
-
-	if prompt:GetAttribute(
-		"Stealable"
-	) == true
-	then
-
-		return true
-	end
-
-	local text =
-		string.lower(
-			prompt.Name
-			.. " "
-			.. prompt.ActionText
-			.. " "
-			.. prompt.ObjectText
-		)
-
-	for _, keyword in ipairs(
-		StealKeywords
-	) do
-
-		if string.find(
-			text,
-			keyword,
-			1,
-			true
-		) then
-
-			return true
-		end
+local Main = Window:CreateTab("Aimbot")
+Main:CreateSection("Principal")
+local enabledToggle = toggle(Main, "Ativar Aimbot", "enabled")
+Main:CreateKeybind({
+    Name = "Tecla para ligar/desligar", CurrentKeybind = "Q", HoldToInteract = false, Flag = "toggleKey",
+    Callback = function() if alive then enabledToggle:Set(not CFG.enabled) end end,
+})
+dropdown(Main, "Ativação", "activation", { "Sempre", "Botão direito" })
+Main:CreateSection("Mira")
+dropdown(Main, "Parte do corpo", "part", { "Cabeça", "Peito", "Centro" })
+dropdown(Main, "Prioridade", "priority", { "Mira", "Distância", "Menor vida" })
+slider(Main, "Suavidade (0 = instantâneo)", "smooth", 0, 30, 1, "")
+slider(Main, "Predição", "predict", 0, 0.5, 0.01, "s")
+toggle(Main, "Manter o mesmo alvo", "sticky")
+
+local Filters = Window:CreateTab("Filtros")
+toggle(Filters, "Ignorar aliados", "teamCheck")
+toggle(Filters, "Checar parede", "wallCheck")
+toggle(Filters, "Ignorar ForceField", "ignoreFF")
+slider(Filters, "Distância máxima", "maxDist", 50, 5000, 50, "studs")
+
+local Visual = Window:CreateTab("FOV")
+toggle(Visual, "Mostrar círculo", "showFov")
+slider(Visual, "Tamanho do FOV", "fov", 20, 800, 10, "px")
+Visual:CreateColorPicker({
+    Name = "Cor do círculo", Color = CFG.fovColor, Flag = "fovColor",
+    Callback = function(v) CFG.fovColor = v; stroke.Color = v end,
+})
+
+local System = Window:CreateTab("Sistema")
+System:CreateButton({ Name = "Descarregar script", Callback = unload })
+
+-- roda depois da câmera padrão do Roblox
+RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Camera.Value + 1, step)
+
+Rayfield:LoadConfiguration()
+Rayfield:Notify({ Title = "Aimbot", Content = "Carregado.", Duration = 4 })
