@@ -85,109 +85,181 @@ local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.IgnoreWater = true
 
+CFG.activation = "Sempre"
+CFG.method = "Câmera"
+CFG.body = true
+CFG.smooth = 2
+CFG.fov = 250
+
+local status = Instance.new("TextLabel")
+status.AnchorPoint = Vector2.new(0.5, 0)
+status.Position = UDim2.new(0.5, 0, 0, 40)
+status.Size = UDim2.fromOffset(460, 20)
+status.BackgroundTransparency = 1
+status.TextColor3 = Color3.new(1, 1, 1)
+status.TextStrokeTransparency = 0.3
+status.TextSize = 14
+status.Text = ""
+status.Parent = gui
+
+local canMoveMouse = type(mousemoverel) == "function"
+local function useMouse()
+    return CFG.method == "Mouse" and canMoveMouse and UserInputService.MouseEnabled
+end
+
 local function screenCenter(cam)
-    if UserInputService.MouseEnabled then
-        return UserInputService:GetMouseLocation()
-    end
+    if useMouse() then return UserInputService:GetMouseLocation() end
     return cam.ViewportSize * 0.5
 end
 
 local function aimPart(char)
     for _, name in ipairs(PARTS[CFG.part] or PARTS["Cabeça"]) do
-        local part = char:FindFirstChild(name)
+        local part = char:FindFirstChild(name, true)
         if part and part:IsA("BasePart") then return part end
     end
-    return nil
+    return char.PrimaryPart or char:FindFirstChildWhichIsA("BasePart", true)
 end
 
+-- atravessa peças invisíveis ou sem colisão
 local function isVisible(cam, char, part)
     local ignore = { cam }
     if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
-    rayParams.FilterDescendantsInstances = ignore
     local origin = cam.CFrame.Position
-    local hit = workspace:Raycast(origin, part.Position - origin, rayParams)
-    return hit == nil or hit.Instance:IsDescendantOf(char)
+    for _ = 1, 5 do
+        rayParams.FilterDescendantsInstances = ignore
+        local hit = workspace:Raycast(origin, part.Position - origin, rayParams)
+        if not hit or hit.Instance:IsDescendantOf(char) then return true end
+        if hit.Instance.Transparency < 0.8 and hit.Instance.CanCollide then return false end
+        table.insert(ignore, hit.Instance)
+    end
+    return false
 end
 
--- devolve parte, distância na tela, distância no mundo e vida (ou nil se inválido)
-local function evaluate(plr, cam, center)
-    if plr == LocalPlayer or plr.Parent ~= Players then return nil end
-    if CFG.teamCheck and LocalPlayer.Team and plr.Team == LocalPlayer.Team then return nil end
-    local char = plr.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return nil end
-    if CFG.ignoreFF and char:FindFirstChildOfClass("ForceField") then return nil end
-    local part = aimPart(char)
-    if not part then return nil end
+-- se todos estão no mesmo time, o filtro de aliados não se aplica
+local function hasEnemyTeam()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Team ~= LocalPlayer.Team then return true end
+    end
+    return false
+end
 
+local function evaluate(plr, cam, center, locked, teams)
+    if plr == LocalPlayer or plr.Parent ~= Players then return nil end
+    if CFG.teamCheck and teams and LocalPlayer.Team and plr.Team == LocalPlayer.Team then
+        return nil, "aliado"
+    end
+    local char = plr.Character
+    local hum = char and char:FindFirstChildWhichIsA("Humanoid", true)
+    if not hum or hum.Health <= 0 then return nil, "sem vida" end
+    if CFG.ignoreFF and char:FindFirstChildOfClass("ForceField") then return nil, "ForceField" end
+    local part = aimPart(char)
+    if not part then return nil, "sem corpo" end
     local dist = (part.Position - cam.CFrame.Position).Magnitude
-    if dist > CFG.maxDist then return nil end
+    if dist > CFG.maxDist then return nil, "longe" end
     local point = cam:WorldToViewportPoint(part.Position)
-    if point.Z <= 0 then return nil end
     local screenDist = (Vector2.new(point.X, point.Y) - center).Magnitude
-    if screenDist > CFG.fov then return nil end
-    if CFG.wallCheck and not isVisible(cam, char, part) then return nil end
+    -- alvo já travado não se perde por sair do FOV
+    if not locked and (point.Z <= 0 or screenDist > CFG.fov) then return nil, "fora do FOV" end
+    if CFG.wallCheck and not isVisible(cam, char, part) then return nil, "parede" end
     return part, screenDist, dist, hum.Health
 end
 
 local function pickTarget(cam, center)
+    local teams = hasEnemyTeam()
     if CFG.sticky and target then
-        local part = evaluate(target, cam, center)
+        local part = evaluate(target, cam, center, true, teams)
         if part then return target, part end
     end
-    local bestPlr, bestPart, bestScore = nil, nil, math.huge
+    local bestPlr, bestPart, bestScore, reasons = nil, nil, math.huge, {}
     for _, plr in ipairs(Players:GetPlayers()) do
-        local part, screenDist, dist, health = evaluate(plr, cam, center)
+        local part, info, dist, health = evaluate(plr, cam, center, false, teams)
         if part then
-            local score = screenDist
-            if CFG.priority == "Distância" then
-                score = dist
-            elseif CFG.priority == "Menor vida" then
-                score = health
-            end
-            if score < bestScore then
-                bestPlr, bestPart, bestScore = plr, part, score
-            end
+            local score = info
+            if CFG.priority == "Distância" then score = dist
+            elseif CFG.priority == "Menor vida" then score = health end
+            if score < bestScore then bestPlr, bestPart, bestScore = plr, part, score end
+        elseif info then
+            reasons[info] = (reasons[info] or 0) + 1
         end
     end
-    return bestPlr, bestPart
+    return bestPlr, bestPart, reasons
 end
 
--- ============================================================
--- Loop principal
--- ============================================================
+local bodyHum, oldRotate
+local function restoreBody()
+    if bodyHum then
+        local hum, value = bodyHum, oldRotate
+        pcall(function() hum.AutoRotate = value end)
+        bodyHum = nil
+    end
+end
+-- o descarregamento chama Disconnect e devolve o giro normal
+table.insert(connections, { Disconnect = restoreBody })
+
+local function turnBody(pos)
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not CFG.body or not hum or not root or hum.Health <= 0 or hum.Sit then
+        restoreBody()
+        return
+    end
+    if bodyHum ~= hum then
+        restoreBody()
+        bodyHum, oldRotate = hum, hum.AutoRotate
+    end
+    hum.AutoRotate = false
+    local flat = Vector3.new(pos.X, root.Position.Y, pos.Z)
+    if (flat - root.Position).Magnitude > 0.5 then
+        root.CFrame = CFrame.lookAt(root.Position, flat)
+    end
+end
+
 local function step(dt)
     if not alive then return end
     local cam = workspace.CurrentCamera
     if not cam then return end
     local center = screenCenter(cam)
-
     circle.Visible = CFG.enabled and CFG.showFov
     circle.Position = UDim2.fromOffset(center.X, center.Y)
     circle.Size = UDim2.fromOffset(CFG.fov * 2, CFG.fov * 2)
+    status.Visible = CFG.enabled
 
-    local active = CFG.enabled and (CFG.activation == "Sempre" or rightHeld)
-    if not active then
+    if not CFG.enabled or (CFG.activation ~= "Sempre" and not rightHeld) then
         target = nil
+        status.Text = "Segure o botão direito"
+        restoreBody()
         return
     end
 
-    local part
-    target, part = pickTarget(cam, center)
-    if not target or not part then return end
+    local part, reasons
+    target, part, reasons = pickTarget(cam, center)
+    if not target or not part then
+        local list = {}
+        for name, n in pairs(reasons or {}) do table.insert(list, name .. ": " .. n) end
+        status.Text = "Sem alvo | " .. table.concat(list, ", ")
+        restoreBody()
+        return
+    end
+    status.Text = "Alvo: " .. target.Name
 
     local pos = part.Position + part.AssemblyLinearVelocity * CFG.predict
-    local origin = cam.CFrame.Position
-    if (pos - origin).Magnitude < 0.1 then return end
-
-    -- suavização independente do FPS; 0 = trava instantânea
     local alpha = 1
-    if CFG.smooth > 0 then
-        alpha = 1 - math.exp(-dt * 60 / (1 + CFG.smooth))
-    end
-    cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(origin, pos), alpha)
-end
+    if CFG.smooth > 0 then alpha = 1 - math.exp(-dt * 60 / (1 + CFG.smooth)) end
 
+    local point = cam:WorldToViewportPoint(pos)
+    if useMouse() and point.Z > 0 then
+        local delta = Vector2.new(point.X, point.Y) - UserInputService:GetMouseLocation()
+        local gain = math.min(alpha, 0.5)
+        mousemoverel(delta.X * gain, delta.Y * gain)
+    else
+        local origin = cam.CFrame.Position
+        if (pos - origin).Magnitude > 0.1 then
+            cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(origin, pos), alpha)
+        end
+    end
+    turnBody(pos)
+end
 table.insert(connections, UserInputService.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton2 then rightHeld = true end
 end))
@@ -217,7 +289,7 @@ local Window = Rayfield:CreateWindow({
     ShowText = "Aimbot",
     Theme = "Default",
     ToggleUIKeybind = "K",
-    ConfigurationSaving = { Enabled = true, FolderName = "AimbotRayfield", FileName = "Config" },
+    ConfigurationSaving = { Enabled = true, FolderName = "AimbotRayfield", FileName = "Config2" },
     KeySystem = false,
 })
 
@@ -255,6 +327,8 @@ Main:CreateKeybind({
     Callback = function() if alive then enabledToggle:Set(not CFG.enabled) end end,
 })
 dropdown(Main, "Ativação", "activation", { "Sempre", "Botão direito" })
+dropdown(Main, "Método", "method", { "Câmera", "Mouse" })
+toggle(Main, "Virar o corpo para o alvo", "body")
 Main:CreateSection("Mira")
 dropdown(Main, "Parte do corpo", "part", { "Cabeça", "Peito", "Centro" })
 dropdown(Main, "Prioridade", "priority", { "Mira", "Distância", "Menor vida" })
@@ -280,7 +354,7 @@ local System = Window:CreateTab("Sistema")
 System:CreateButton({ Name = "Descarregar script", Callback = unload })
 
 -- roda depois da câmera padrão do Roblox
-RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Camera.Value + 1, step)
+RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Last.Value + 1, step)
 
 Rayfield:LoadConfiguration()
 Rayfield:Notify({ Title = "Aimbot", Content = "Carregado.", Duration = 4 })
