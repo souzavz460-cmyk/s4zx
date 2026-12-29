@@ -1,7 +1,6 @@
 --[[
-    AIMBOT + RAYFIELD (Luau, executor) - PC e celular
-    PC: tecla K abre/fecha a interface, botão direito ativa.
-    Celular: segure o botão "AIM" na tela (modo "Botão na tela").
+    AIMBOT + RAYFIELD (Luau, executor) - mobile
+    Ativação pelo toggle dentro da interface.
 ]]
 
 local genv = (type(getgenv) == "function" and getgenv()) or _G
@@ -14,6 +13,11 @@ local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local LocalPlayer      = Players.LocalPlayer
 
+if not UserInputService.TouchEnabled then
+    warn("[Aimbot] Este script foi configurado apenas para dispositivos móveis.")
+    return
+end
+
 local okLib, Rayfield = pcall(function()
     return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 end)
@@ -23,21 +27,14 @@ if not okLib or not Rayfield then
 end
 
 -- ============================================================
--- Detecção de dispositivo
--- ============================================================
-local isTouch  = UserInputService.TouchEnabled
-local hasMouse = UserInputService.MouseEnabled
-
--- ============================================================
 -- Configuração
 -- ============================================================
 local CFG = {
     enabled    = false,
-    activation = isTouch and "Botão na tela" or "Botão direito",
     part       = "Cabeça",
     priority   = "Mira",
-    fov        = isTouch and 200 or 150,
-    smooth     = isTouch and 2 or 5,
+    fov        = 200,
+    smooth     = 2,
     predict    = 0,
     maxDist    = 1000,
     sticky     = true,
@@ -51,8 +48,6 @@ local CFG = {
 local STEP_NAME = "AimbotRayfieldStep"
 local alive = true
 local target = nil
-local rightHeld = false
-local touchHeld = false
 local connections = {}
 
 -- ============================================================
@@ -80,54 +75,6 @@ stroke.Color = CFG.fovColor
 stroke.Parent = circle
 
 -- ============================================================
--- Botão AIM (celular)
--- ============================================================
-local aimBtn = nil
-if isTouch then
-    aimBtn = Instance.new("TextButton")
-    aimBtn.Name = "AimbotButton"
-    aimBtn.Size = UDim2.fromOffset(90, 90)
-    aimBtn.Position = UDim2.new(1, -110, 0.5, -45) -- lado direito, meio da tela
-    aimBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
-    aimBtn.BackgroundTransparency = 0.2
-    aimBtn.Text = "AIM"
-    aimBtn.TextColor3 = Color3.new(1, 1, 1)
-    aimBtn.TextScaled = true
-    aimBtn.Font = Enum.Font.GothamBold
-    aimBtn.Parent = gui
-
-    local btnCorner = Instance.new("UICorner")
-    btnCorner.CornerRadius = UDim.new(1, 0)
-    btnCorner.Parent = aimBtn
-
-    local btnStroke = Instance.new("UIStroke")
-    btnStroke.Thickness = 2
-    btnStroke.Color = Color3.new(1, 1, 1)
-    btnStroke.Transparency = 0.5
-    btnStroke.Parent = aimBtn
-
-    aimBtn.MouseButton1Down:Connect(function()
-        touchHeld = true
-        updateButtonVisual()
-    end)
-    aimBtn.MouseButton1Up:Connect(function()
-        touchHeld = false
-        updateButtonVisual()
-    end)
-end
-
-function updateButtonVisual()
-    if not aimBtn then return end
-    if not CFG.enabled then
-        aimBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
-    elseif touchHeld then
-        aimBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
-    else
-        aimBtn.BackgroundColor3 = Color3.fromRGB(255, 70, 70)
-    end
-end
-
--- ============================================================
 -- Seleção de alvo
 -- ============================================================
 local PARTS = {
@@ -141,9 +88,6 @@ rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.IgnoreWater = true
 
 local function screenCenter(cam)
-    if not isTouch then
-        return UserInputService:GetMouseLocation()
-    end
     return cam.ViewportSize * 0.5
 end
 
@@ -214,10 +158,7 @@ end
 -- ============================================================
 local function isActive()
     if not CFG.enabled then return false end
-    if CFG.activation == "Sempre" then return true end
-    if CFG.activation == "Botão na tela" then return touchHeld or rightHeld end
-    if CFG.activation == "Botão direito" then return rightHeld end
-    return false
+    return true
 end
 
 local function step(dt)
@@ -250,13 +191,6 @@ local function step(dt)
     cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(origin, pos), alpha)
 end
 
-table.insert(connections, UserInputService.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton2 then rightHeld = true end
-end))
-table.insert(connections, UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton2 then rightHeld = false end
-end))
-
 local function unload()
     if not alive then return end
     alive = false
@@ -276,9 +210,7 @@ local Window = Rayfield:CreateWindow({
     Icon = 0,
     LoadingTitle = "Aimbot",
     LoadingSubtitle = "Carregando...",
-    ShowText = "Aimbot",
     Theme = "Default",
-    ToggleUIKeybind = "K",
     ConfigurationSaving = { Enabled = true, FolderName = "AimbotRayfield", FileName = "Config" },
     KeySystem = false,
 })
@@ -313,24 +245,11 @@ local Main = Window:CreateTab("Aimbot")
 Main:CreateSection("Principal")
 local enabledToggle = Main:CreateToggle({
     Name = "Ativar Aimbot", CurrentValue = CFG.enabled, Flag = "enabled",
-    Callback = function(v) CFG.enabled = v; updateButtonVisual() end,
-})
-Main:CreateKeybind({
-    Name = "Tecla para ligar/desligar", CurrentKeybind = "Q", HoldToInteract = false, Flag = "toggleKey",
-    Callback = function()
-        if alive then
-            enabledToggle:Set(not CFG.enabled)
-            updateButtonVisual()
-        end
+    Callback = function(v)
+        CFG.enabled = v
+        if not v then target = nil end
     end,
 })
-
--- opções de ativação válidas para o dispositivo
-local activationOptions = { "Sempre" }
-if isTouch then table.insert(activationOptions, "Botão na tela") end
-if hasMouse then table.insert(activationOptions, "Botão direito") end
-dropdown(Main, "Ativação", "activation", activationOptions)
-
 Main:CreateSection("Mira")
 dropdown(Main, "Parte do corpo", "part", { "Cabeça", "Peito", "Centro" })
 dropdown(Main, "Prioridade", "priority", { "Mira", "Distância", "Menor vida" })
@@ -359,14 +278,5 @@ System:CreateButton({ Name = "Descarregar script", Callback = unload })
 RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Camera.Value + 1, step)
 
 Rayfield:LoadConfiguration()
-
--- corrige ativação salva que não existe no dispositivo atual
-if isTouch and not hasMouse and CFG.activation == "Botão direito" then
-    CFG.activation = "Botão na tela"
-elseif not isTouch and CFG.activation == "Botão na tela" then
-    CFG.activation = "Botão direito"
-end
-
-updateButtonVisual()
 
 Rayfield:Notify({ Title = "Aimbot", Content = "Carregado.", Duration = 4 })
